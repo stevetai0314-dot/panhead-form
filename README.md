@@ -43,9 +43,9 @@ Google Sheets（資料儲存）
 |---|---|---|
 | 從 A2 填入整經人員名單 | 從 B2 填入織帶人員名單 | 從 C2 填入紗種清單 |
 
-**Data 分頁（標題列 A1:M1）：**
+**Data 分頁（標題列 A1:N1）：**
 
-`時間戳記 / 課別 / 單據別 / 入出庫 / 生產人員 / 紗種 / 整經條數 / 盤頭號碼 / 重量KG / 長度M / 批號 / 機台號碼 / 刻度cm`
+`時間戳記 / 課別 / 單據別 / 入出庫 / 生產人員 / 紗種 / 整經條數 / 盤頭號碼 / 重量KG / 長度M / 批號 / 機台號碼 / 刻度cm / 送出編號`
 
 > 重量欄：出庫（盤頭領料上機）自動存為負數，入庫為正數。
 
@@ -83,7 +83,7 @@ Source 選 `Deploy from a branch`，Branch 選 `main`，資料夾選 `/ (root)`�
 
 ### 更新下拉名單（人員／紗種）
 
-直接在 Google Sheets 的 **Config 分頁**新增或刪除列，不需要改程式碼。
+直接在 Google Sheets 的 **Config 分頁**新增或刪除列，不需要改程式碼。表單每次開啟或切回畫面時會重新讀取。
 
 ### 更新表單介面
 
@@ -105,7 +105,9 @@ Source 選 `Deploy from a branch`，Branch 選 `main`，資料夾選 `/ (root)`�
 送出表單
   → fetch POST 到 GAS_URL（body: JSON）
   → doPost() 解析 JSON
-  → submitForm() 寫入 Sheets Data 分頁
+  → 以送出編號檢查是否重複
+  → submitForm() 寫入 Data 分頁／submitIntake() 寫入 進料 分頁
   → 回傳 { success: true }
   → 顯示「送出成功」畫面
+  → 沒收到 success 時保留在手機，自動重送
 ```

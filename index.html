@@ -252,31 +252,31 @@
 
           <!-- 進料記錄欄位 -->
           <div class="field hidden" id="row-spec">
-            <label for="spec">規格 *</label>
+            <label id="lbl-spec" for="spec">規格 *</label>
             <input type="text" id="spec" name="spec" list="yarn-list" autocomplete="off" placeholder="選擇或輸入紗種規格">
           </div>
           <div class="field hidden" id="row-intakeLot">
-            <label for="intakeLot">批號 *</label>
+            <label id="lbl-intakeLot" for="intakeLot">批號 *</label>
             <input type="text" id="intakeLot" name="intakeLot" autocomplete="off">
           </div>
           <div class="field hidden" id="row-color">
-            <label for="color">顏色 *</label>
+            <label id="lbl-color" for="color">顏色 *</label>
             <input type="text" id="color" name="color" autocomplete="off">
           </div>
           <div class="field hidden" id="row-boxes">
-            <label for="boxes">箱數 *</label>
+            <label id="lbl-boxes" for="boxes">箱數 *</label>
             <input type="number" id="boxes" name="boxes" min="0" step="1">
           </div>
           <div class="field hidden" id="row-arrivalDate">
-            <label for="arrivalDate">進廠日期 *</label>
+            <label id="lbl-arrivalDate" for="arrivalDate">進廠日期 *</label>
             <input type="date" id="arrivalDate" name="arrivalDate">
           </div>
           <div class="field hidden" id="row-location">
-            <label for="location">位置 *</label>
+            <label id="lbl-location" for="location">位置 *</label>
             <select id="location" name="location">
-              <option value="" disabled selected>請選擇</option>
-              <option value="非盤頭">非盤頭</option>
-              <option value="盤頭上">盤頭上</option>
+              <option value="" id="opt-placeholder-loc" disabled selected>請選擇</option>
+              <option value="非盤頭" id="opt-loc-1">非盤頭</option>
+              <option value="盤頭上" id="opt-loc-2">盤頭上</option>
             </select>
           </div>
         </div>
@@ -291,7 +291,7 @@
   </div>
 
   <div id="success-container" class="hidden">
-    <div class="success-icon">✅</div>
+    <div class="success-icon" id="success-icon">✅</div>
     <div id="success-title">送出成功</div>
     <div id="success-note" class="hidden"></div>
     <button id="reset-btn" onclick="resetForm()">再填一筆</button>
@@ -303,38 +303,83 @@
 
     var QUEUE_KEY = 'panhead_submit_queue';
 
-    // === 離線佇列 ===
+    var LIST_KEY = 'panhead_dropdowns';
+    var LANG_KEY = 'panhead_lang';
+    var SEND_TIMEOUT = 30000;
+
+    // === 待送佇列：先存手機，確認 Sheet 寫入成功才刪除 ===
     function getQueue() {
       try { return JSON.parse(localStorage.getItem(QUEUE_KEY)) || []; }
       catch (e) { return []; }
     }
 
     function saveQueue(q) {
-      localStorage.setItem(QUEUE_KEY, JSON.stringify(q));
+      try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); return true; }
+      catch (e) { return false; }
     }
 
-    function enqueue(formData) {
+    function newId() {
+      return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10) +
+        Math.random().toString(36).slice(2, 6);
+    }
+
+    function enqueue(item) {
       var q = getQueue();
-      q.push({ ts: new Date().toISOString(), data: formData });
-      saveQueue(q);
+      q.push(item);
+      var ok = saveQueue(q);
+      updateQueueBadge();
+      return ok;
+    }
+
+    function dequeue(id) {
+      saveQueue(getQueue().filter(function (it) { return it.id !== id; }));
       updateQueueBadge();
     }
+
+    // 舊版暫存的資料沒有編號，補上才能防重複
+    function migrateQueue() {
+      var q = getQueue();
+      var changed = false;
+      q.forEach(function (it) { if (!it.id) { it.id = newId(); changed = true; } });
+      if (changed) saveQueue(q);
+    }
+
+    var sending = {};
+
+    // 回傳 Promise<boolean>：true = 後端確認已寫入
+    function sendItem(item) {
+      if (sending[item.id]) return sending[item.id];
+      var body = Object.assign({}, item.data, {
+        id: item.id,
+        ageMs: Math.max(0, Date.now() - new Date(item.ts).getTime())
+      });
+      var ctrl = new AbortController();
+      var timer = setTimeout(function () { ctrl.abort(); }, SEND_TIMEOUT);
+      // 不設 Content-Type，維持簡單請求，GAS 才不會被 CORS 擋下
+      var p = fetch(GAS_URL, { method: 'POST', body: JSON.stringify(body), signal: ctrl.signal })
+        .then(function (r) { return r.json(); })
+        .then(function (res) { return !!(res && res.success === true); })
+        .catch(function () { return false; })
+        .then(function (ok) {
+          clearTimeout(timer);
+          delete sending[item.id];
+          if (ok) dequeue(item.id);
+          return ok;
+        });
+      sending[item.id] = p;
+      return p;
+    }
+
+    var flushing = false;
 
     function flushQueue() {
-      if (!navigator.onLine) return;
-      var q = getQueue();
-      if (!q.length) return;
-      var item = q.shift();
-      saveQueue(q);
-      updateQueueBadge();
-      fetch(GAS_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify(item.data) })
-        .then(function () { flushQueue(); })
-        .catch(function () {
-          var q2 = getQueue();
-          q2.unshift(item);
-          saveQueue(q2);
-          updateQueueBadge();
-        });
+      if (flushing || !navigator.onLine) return;
+      var items = getQueue();
+      if (!items.length) return;
+      flushing = true;
+      items.reduce(function (chain, item) {
+        return chain.then(function () { return sendItem(item); });
+      }, Promise.resolve()).then(function () { flushing = false; });
     }
 
     function updateQueueBadge() {
@@ -348,7 +393,11 @@
       }
     }
 
-    window.addEventListener('online', function () { flushQueue(); });
+    window.addEventListener('online', function () { flushQueue(); loadDropdowns(); });
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) { flushQueue(); loadDropdowns(); }
+    });
+    setInterval(flushQueue, 60000);
 
     // === 雙語設定 ===
     var currentLang = 'zh';
@@ -376,6 +425,18 @@
         lblLot:             '批號 *',
         lblMachine:         '機台號碼/眼位',
         lblScale:           '刻度 cm *',
+        lblSpec:            '規格 *',
+        phSpec:             '選擇或輸入紗種規格',
+        lblIntakeLot:       '批號 *',
+        lblColor:           '顏色 *',
+        lblBoxes:           '箱數 *',
+        lblArrivalDate:     '進廠日期 *',
+        lblLocation:        '位置 *',
+        optPlaceholderLoc:  '請選擇',
+        optLoc1:            '非盤頭',
+        optLoc2:            '盤頭上',
+        notSavedNote:       '尚未寫入資料庫，已存在手機，會自動重送',
+        saveFailed:         '送出失敗，手機也無法暫存，請不要關閉頁面，再按一次送出',
         submitBtn:          '送出',
         submitting:         '送出中...',
         successOnline:      '送出成功',
@@ -406,6 +467,18 @@
         lblLot:             'Số lot chỉ *',
         lblMachine:         'Số máy / mắt',
         lblScale:           'Độ khắc sâu cm *',
+        lblSpec:            'Quy cách *',
+        phSpec:             'Chọn hoặc nhập loại chỉ',
+        lblIntakeLot:       'Số lot *',
+        lblColor:           'Màu *',
+        lblBoxes:           'Số thùng *',
+        lblArrivalDate:     'Ngày nhập xưởng *',
+        lblLocation:        'Vị trí *',
+        optPlaceholderLoc:  'Chọn vị trí',
+        optLoc1:            'Không phải đầu suốt',
+        optLoc2:            'Trên đầu suốt',
+        notSavedNote:       'Chưa ghi vào hệ thống, đã lưu trên điện thoại và sẽ tự gửi lại',
+        saveFailed:         'Gửi thất bại và không lưu tạm được. Đừng đóng trang, hãy bấm Gửi lại',
         submitBtn:          'Gửi',
         submitting:         'Đang gửi...',
         successOnline:      'Gửi thành công',
@@ -438,6 +511,15 @@
       ['lbl-lot',              'lblLot'],
       ['lbl-machine',          'lblMachine'],
       ['lbl-scale',            'lblScale'],
+      ['lbl-spec',             'lblSpec'],
+      ['lbl-intakeLot',        'lblIntakeLot'],
+      ['lbl-color',            'lblColor'],
+      ['lbl-boxes',            'lblBoxes'],
+      ['lbl-arrivalDate',      'lblArrivalDate'],
+      ['lbl-location',         'lblLocation'],
+      ['opt-placeholder-loc',  'optPlaceholderLoc'],
+      ['opt-loc-1',            'optLoc1'],
+      ['opt-loc-2',            'optLoc2'],
       ['submit-btn',           'submitBtn'],
       ['reset-btn',            'resetBtn'],
       ['queue-label',          'queueLabel']
@@ -449,63 +531,45 @@
         var el = document.getElementById(pair[0]);
         if (el) el.textContent = s[pair[1]];
       });
+      document.getElementById('spec').placeholder = s.phSpec;
+      document.documentElement.lang = lang === 'vn' ? 'vi' : 'zh-TW';
     }
 
     function toggleLang() {
       currentLang = currentLang === 'zh' ? 'vn' : 'zh';
       applyLang(currentLang);
+      try { localStorage.setItem(LANG_KEY, currentLang); } catch (e) {}
     }
 
-    // === 下拉資料 ===
-    var dropdownData = {
-      warping: [
-        '01507-Huỳnh Văn Khương黃文康',
-        '02028-Nguyễn Xuân Huynh阮春兄',
-        '02200-Thạch Trường石長',
-        '02214-Trương Quốc Khánh張國慶',
-        '00824-Nguyễn Văn Phụng阮文峰',
-        '01997-Nguyễn Minh Kha阮明軻',
-        '01517-Trương Phi Hổ張飛虎',
-        '02074-Lê Văn Sang黎文瀧',
-        '00890-Lê Minh Tèo黎明小',
-        '02321-Lê Thanh Long黎清隆',
-        '02352-Dương Cao Vĩ楊高偉'
-      ],
-      weaving: [
-        '01914-LÊ MINH TRÍ黎明智',
-        '02252-Nguyễn Duy Phương阮維方',
-        '00317-NGUYỄN VĂN LĨNH阮文领',
-        '01906-TRẦN VĂN THANH陳文清',
-        '02018-Phạm Huỳnh Kỳ范黄旗',
-        '00576-LÊ PHÚ ĐiỀN黎富田',
-        '01953-Võ Phú Yên武富安',
-        '02249-Nguyễn Tiến Đạt阮進達',
-        '00823-PHAN XUÂN TRƯỜNG潘春長',
-        '01094-NGUYỄN MINH KHÔI阮明魁',
-        '01477-NGUYỄN NGỌC LUÔN阮玉倫',
-        '01743-TRẦN CHÍ THÀNH陳志成',
-        '02077-Đinh Văn Vững丁文穩',
-        '00777-DƯƠNG THÁI TRUNG楊蔡中',
-        '02112-Trần Văn Đức陳文德',
-        '01095-NGUYỄN MINH TRUNG阮明中',
-        '00752-CHỀ NÀM SÁNG謝南生',
-        '02195-Vũ Đức Tuấn武德俊',
-        '00334-VÕ VĂN THẮNG武文胜',
-        '02036-Nguyễn Văn Thân阮文申',
-        '00858-NGUYỄN THỊ BÍCH HẠNH阮氏璧幸',
-        '01626-ĐINH VĂN DƯƠNG丁文楊',
-        '02387-Mai Minh Thông梅明通',
-        '02321-Lê Thanh Long黎清隆'
-      ],
-      yarn: [
-        '280D-NK', '280D-TQ', '280D/80D', '280D-OB',
-        '0.22', '0.17', '0.16',
-        '200D-350Z', '200D-DST', '200D-270Z-SR',
-        '300D-990', '300D-170', '170D-270Z',
-        'PET 280D/18F', 'PBT 0.2', 'PBT 0.2-170',
-        '300D/96F-180Z-990', '150D/48F/2-180Z-990', '280D-HS'
-      ]
-    };
+    // === 下拉資料：以 Sheet 的 Config 分頁為準，手機留一份上次的名單備用 ===
+    var dropdownData = { warping: [], weaving: [], yarn: [] };
+
+    function cleanList(list) {
+      var seen = {};
+      return (list || []).map(function (v) { return String(v).trim(); }).filter(function (v) {
+        if (!v || seen[v]) return false;
+        seen[v] = true;
+        return true;
+      });
+    }
+
+    function useDropdowns(d) {
+      dropdownData = { warping: cleanList(d.warping), weaving: cleanList(d.weaving), yarn: cleanList(d.yarn) };
+      fillDatalist('yarn-list', dropdownData.yarn);
+      var config = FIELD_CONFIG[document.getElementById('docType').value];
+      if (config && config.workerList) fillDatalist('worker-list', dropdownData[config.workerList]);
+    }
+
+    function loadDropdowns() {
+      fetch(GAS_URL + '?action=dropdowns')
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d || !Array.isArray(d.yarn) || !d.yarn.length) return;
+          useDropdowns(d);
+          try { localStorage.setItem(LIST_KEY, JSON.stringify(d)); } catch (e) {}
+        })
+        .catch(function () {});
+    }
 
     var FIELD_CONFIG = {
       '1.整經盤頭生產': {
@@ -568,6 +632,15 @@
     }
 
     // === 表單送出 ===
+    var pendingId = null;
+
+    // 隱藏的欄位一律送空白，避免帶入前一種單據的值
+    function fieldValue(name) {
+      var row = document.getElementById('row-' + name);
+      if (row && row.classList.contains('hidden')) return '';
+      return document.getElementById(name).value.trim();
+    }
+
     function handleSubmit(e) {
       e.preventDefault();
 
@@ -580,53 +653,69 @@
 
       var formData = isIntake ? {
         formType:    'intake',
-        dept:        document.getElementById('dept').value,
+        dept:        fieldValue('dept'),
         docType:     docType,
-        spec:        document.getElementById('spec').value.trim(),
-        intakeLot:   document.getElementById('intakeLot').value.trim(),
-        color:       document.getElementById('color').value.trim(),
-        boxes:       document.getElementById('boxes').value,
-        weight:      document.getElementById('weight').value,
-        arrivalDate: document.getElementById('arrivalDate').value,
-        location:    document.getElementById('location').value
+        spec:        fieldValue('spec'),
+        intakeLot:   fieldValue('intakeLot'),
+        color:       fieldValue('color'),
+        boxes:       fieldValue('boxes'),
+        weight:      fieldValue('weight'),
+        arrivalDate: fieldValue('arrivalDate'),
+        location:    fieldValue('location')
       } : {
         formType:  'production',
-        dept:      document.getElementById('dept').value,
+        dept:      fieldValue('dept'),
         docType:   docType,
-        worker:    document.getElementById('worker').value.trim(),
-        yarn:      document.getElementById('yarn').value.trim(),
-        warpCount: document.getElementById('warpCount').value,
-        bobbinNo:  document.getElementById('bobbinNo').value.trim(),
-        weight:    document.getElementById('weight').value,
-        length:    document.getElementById('length').value,
-        lot:       document.getElementById('lot').value.trim(),
-        machine:   document.getElementById('machine').value.trim(),
-        scale:     document.getElementById('scale').value
+        worker:    fieldValue('worker'),
+        yarn:      fieldValue('yarn'),
+        warpCount: fieldValue('warpCount'),
+        bobbinNo:  fieldValue('bobbinNo'),
+        weight:    fieldValue('weight'),
+        length:    fieldValue('length'),
+        lot:       fieldValue('lot'),
+        machine:   fieldValue('machine'),
+        scale:     fieldValue('scale')
       };
 
-      if (!navigator.onLine) {
-        enqueue(formData);
-        showSuccess(true);
+      var item = { id: pendingId || newId(), ts: new Date().toISOString(), data: formData };
+      var stored = enqueue(item);
+
+      if (!navigator.onLine && stored) {
+        showSuccess('offline');
         return;
       }
 
-      fetch(GAS_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify(formData) })
-        .then(function () { showSuccess(false); })
-        .catch(function () {
-          enqueue(formData);
-          showSuccess(true);
-        });
+      sendItem(item).then(function (ok) {
+        if (ok) {
+          showSuccess('saved');
+          flushQueue();
+        } else if (stored) {
+          showSuccess(navigator.onLine ? 'notSaved' : 'offline');
+        } else {
+          // 沒存到任何地方：留在表單，重按時沿用同一編號避免重複
+          pendingId = item.id;
+          var err = document.getElementById('error-msg');
+          err.textContent = LANG[currentLang].saveFailed;
+          err.classList.remove('hidden');
+          btn.disabled = false;
+          btn.textContent = LANG[currentLang].submitBtn;
+        }
+      });
     }
 
-    function showSuccess(offline) {
+    // state: saved（已寫入 Sheet）/ offline（沒網路）/ notSaved（有網路但沒寫成功）
+    function showSuccess(state) {
       var s = LANG[currentLang];
+      var saved = state === 'saved';
+      pendingId = null;
+      document.getElementById('success-icon').textContent = saved ? '✅' : '⏳';
       document.getElementById('form-container').classList.add('hidden');
       var sc = document.getElementById('success-container');
       sc.classList.remove('hidden');
-      document.getElementById('success-title').textContent = offline ? s.successOffline : s.successOnline;
+      document.getElementById('success-title').textContent = saved ? s.successOnline : s.successOffline;
       var note = document.getElementById('success-note');
-      if (offline) {
-        note.textContent = s.successOfflineNote;
+      if (!saved) {
+        note.textContent = state === 'offline' ? s.successOfflineNote : s.notSavedNote;
         note.classList.remove('hidden');
       } else {
         note.classList.add('hidden');
@@ -635,23 +724,36 @@
     }
 
     function resetForm() {
+      // 連續填單：保留課別、單據別、人員、紗種（進料為規格）
+      var keep = {};
+      ['dept', 'docType', 'worker', 'yarn', 'spec'].forEach(function (id) {
+        keep[id] = document.getElementById(id).value;
+      });
       document.getElementById('main-form').reset();
+      Object.keys(keep).forEach(function (id) { document.getElementById(id).value = keep[id]; });
       document.getElementById('arrivalDate').value = getTodayDate();
-      document.getElementById('dynamic-fields').classList.add('hidden');
       document.getElementById('error-msg').classList.add('hidden');
       document.getElementById('success-container').classList.add('hidden');
       document.getElementById('form-container').classList.remove('hidden');
       var btn = document.getElementById('submit-btn');
       btn.disabled = false;
       btn.textContent = LANG[currentLang].submitBtn;
+      window.scrollTo(0, 0);
     }
 
     function getTodayDate() {
-      return new Date().toISOString().split('T')[0];
+      var d = new Date();
+      return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
     }
 
     window.onload = function () {
-      fillDatalist('yarn-list', dropdownData.yarn);
+      try {
+        if (localStorage.getItem(LANG_KEY) === 'vn') { currentLang = 'vn'; applyLang('vn'); }
+        var cached = JSON.parse(localStorage.getItem(LIST_KEY));
+        if (cached) useDropdowns(cached);
+      } catch (e) {}
+      loadDropdowns();
+      migrateQueue();
       updateQueueBadge();
       if (navigator.onLine) flushQueue();
       document.getElementById('arrivalDate').value = getTodayDate();

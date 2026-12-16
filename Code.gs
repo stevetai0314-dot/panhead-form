@@ -10,7 +10,15 @@ function doGet(e) {
 function doPost(e) {
   try {
     var fd = JSON.parse(e.postData.contents);
-    var result = fd.formType === 'intake' ? submitIntake(fd) : submitForm(fd);
+    var lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+    var result;
+    try {
+      result = fd.formType === 'intake' ? submitIntake(fd) : submitForm(fd);
+      SpreadsheetApp.flush();
+    } finally {
+      lock.releaseLock();
+    }
     return ContentService.createTextOutput(JSON.stringify(result))
       .setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
@@ -34,6 +42,28 @@ function parseDecimal(val) {
     s = s.replace(',', '.');
   }
   return parseFloat(s) || 0;
+}
+
+// 實際填單時間 = 現在 - 距離填單過了多久（不受手機時鐘不準影響）
+function filledAt(fd) {
+  var age = Number(fd.ageMs);
+  var maxAge = 90 * 24 * 60 * 60 * 1000;
+  if (!(age > 0 && age <= maxAge)) age = 0;
+  return new Date(Date.now() - age);
+}
+
+// 補上欄位標題（舊試算表沒有這一欄時）
+function ensureHeader(sheet, col, title) {
+  var cell = sheet.getRange(1, col);
+  if (cell.getValue() === '') cell.setValue(title);
+}
+
+// 同一個送出編號已經寫過 → 補傳重送，不再寫第二筆
+function alreadySaved(sheet, col, id) {
+  var lastRow = sheet.getLastRow();
+  if (!id || lastRow < 2) return false;
+  return sheet.getRange(2, col, lastRow - 1, 1)
+    .createTextFinder(id).matchEntireCell(true).findNext() !== null;
 }
 
 function getDropdowns() {
@@ -60,12 +90,14 @@ function testGetDropdowns() {
 function submitForm(fd) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName('Data');
+  ensureHeader(sheet, 14, '送出編號');
+  if (alreadySaved(sheet, 14, fd.id)) return { success: true, duplicate: true };
   const inOut = fd.docType === '2.盤頭領料上機' ? '出庫' : '入庫';
   const weight = fd.docType === '2.盤頭領料上機'
     ? -(Math.abs(parseDecimal(fd.weight)))
     : parseDecimal(fd.weight);
   sheet.appendRow([
-    new Date(),
+    filledAt(fd),
     fd.dept,
     fd.docType,
     inOut,
@@ -77,7 +109,8 @@ function submitForm(fd) {
     fd.length   || '',
     fd.lot      || '',
     fd.machine  || '',
-    fd.scale    || ''
+    fd.scale    || '',
+    fd.id       || ''
   ]);
   return { success: true };
 }
@@ -87,17 +120,22 @@ function submitIntake(fd) {
   var sheet = ss.getSheetByName('進料');
   if (!sheet) {
     sheet = ss.insertSheet('進料');
-    sheet.appendRow(['時間戳記', '規格', '批號', '顏色', '箱數', '重量KG', '進廠日期', '位置']);
+    sheet.appendRow(['時間戳記', '規格', '批號', '顏色', '箱數', '重量KG', '進廠日期', '位置', '課別', '送出編號']);
   }
+  ensureHeader(sheet, 9, '課別');
+  ensureHeader(sheet, 10, '送出編號');
+  if (alreadySaved(sheet, 10, fd.id)) return { success: true, duplicate: true };
   sheet.appendRow([
-    new Date(),
+    filledAt(fd),
     fd.spec,
     fd.intakeLot,
     fd.color,
     parseDecimal(fd.boxes),
     parseDecimal(fd.weight),
     fd.arrivalDate,
-    fd.location
+    fd.location,
+    fd.dept || '',
+    fd.id   || ''
   ]);
   return { success: true };
 }
