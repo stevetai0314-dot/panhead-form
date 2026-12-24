@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-TW"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>盤頭生產紀錄（新版）</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}[hidden]{display:none!important}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft JhengHei',sans-serif;background:#f0f2f5;color:#1a1a1a;padding:12px 12px 100px;line-height:1.5}
+main{max-width:560px;margin:auto}button,input{font:inherit;color:inherit}button{cursor:pointer}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}h1{font-size:18px}
+.pill{padding:6px 12px;font-size:13px;font-weight:bold;background:#fff;border:1.5px solid #1a73e8;color:#1a73e8;border-radius:20px;white-space:nowrap}
+.pre{background:#fff8e1;border:1px solid #f0c36d;border-radius:10px;padding:10px 12px;font-size:14px;margin-bottom:12px}.pre .row{margin-top:8px}
+.card{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.row{display:flex;flex-wrap:wrap;gap:8px}.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}
+.b{background:#fff;border:1.5px solid #c3c8d0;border-radius:9px;padding:10px 12px;font-size:15px;min-height:44px}.b.on{background:#1a73e8;border-color:#1a73e8;color:#fff;font-weight:bold}.b.s{min-height:36px;padding:6px 10px;font-size:14px}
+.f{margin-top:14px}.f:first-child{margin-top:0}.f>label,.lb{display:block;font-size:14px;color:#555;margin-bottom:5px}
+.f input,.warn input{width:100%;padding:12px;font-size:16px;border:1.5px solid #c3c8d0;border-radius:9px;background:#fff}
+button:focus-visible,input:focus-visible{outline:3px solid #9cc3fb;outline-offset:1px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px 10px;margin-top:14px}.two .f,.warn .two .f{margin-top:0}
+.info{background:#e8f1fd;border-radius:9px;padding:10px 12px;margin-top:10px;font-size:15px}.hint{color:#666;font-size:14px;margin-top:8px}
+.warn{background:#fff3e0;border:2px solid #f09a36;border-radius:10px;padding:12px;margin-top:12px}.warn p{margin:4px 0 10px;font-size:15px}.warn .f{margin-top:10px}
+.list{margin-top:10px;max-height:300px;overflow:auto;border:1px solid #e2e5ea;border-radius:9px}
+.it{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;text-align:left;background:#fff;border:0;border-bottom:1px solid #eceef1;padding:10px 12px;min-height:48px}.it:last-child{border-bottom:0}.it b{font-size:17px}.it.on{background:#e8f1fd}.it span{font-size:14px;color:#555;text-align:right}
+.tag{display:inline-block;border-radius:5px;padding:1px 7px;font-size:13px;font-weight:bold;background:#e3e6ea;color:#444}.tag.m{background:#dbe8fc;color:#174ea6}.tag.y{background:#dcf1e2;color:#176b37}
+.err{color:#c62828;font-weight:bold;margin:10px 2px;min-height:1.5em}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;padding:12px;box-shadow:0 -2px 8px rgba(0,0,0,.1)}.bar button{display:block;width:100%;max-width:560px;margin:auto;padding:15px;font-size:17px;font-weight:bold;background:#1a73e8;color:#fff;border:0;border-radius:10px}
+.w{padding:10px 0;border-top:1px solid #eceef1;font-size:15px}.w .tag{background:#ffe6c4;color:#7a4300}
+</style></head><body><main>
+<div class="top"><h1 id="h"></h1><div class="row"><button class="pill" data-a="lang" id="lang"></button><button class="pill" data-a="old" id="old"></button></div></div>
+<div class="pre" id="pre"></div>
+<div class="seg" style="margin-bottom:12px" id="tabs"></div>
+<section id="form"></section><section id="find" hidden></section>
+</main><div class="bar" id="bar"><button data-a="send" id="send"></button></div>
+<script>var SNAP={states:{},warping:[],weaving:[],yarn:[]};</script>
+<script>/*LOGIC 盤頭狀態與補登規則（不碰畫面，之後 GAS 也用同一套） */
+var TYPE={w:'1.整經盤頭生產',l:'2.盤頭領料上機',r:'3.機上盤頭退料'};
+var ALIAS={'280D-NHS':'280D-HS','200D-270Z-NHS':'200D-270Z-HS','200D-HS':'200D-270Z-HS','200D-DST':'200D-350Z','200D-350':'200D-350Z','300-990':'300D-990','0.22':'PA 0.22','0.23':'PA 0.22','0.16':'PA 0.16'};
+function norm(s){return String(s||'').toUpperCase().replace(/[-\s]/g,'')}
+function num(s){s=String(s==null?'':s).trim().replace(',','.');return /^\d{1,5}(\.\d{1,2})?$/.test(s)?parseFloat(s):null}
+function parseMach(s){var m=/^\s*(\d{1,3})\s*[\/\-]?\s*([PTpt]?)\s*$/.exec(s||'');return m?{m:String(+m[1]),s:m[2].toUpperCase()}:null}
+function isGround(y){return /^(200|210|300|170|150)D/.test(y||'')}
+function st(S,no){return S[no]||{loc:'none',kg:0,yarn:'',m:'',s:'',t:'',cnt:'',lot:''}}
+/* 同一台、同一邊、同一類（底紗／勾毛紗）還掛著的盤頭。不分左右＝兩邊都算 */
+function occupants(S,m,s,yarn,except){return Object.keys(S).filter(function(n){var x=S[n];
+  return n!==except&&x.loc==='m'&&x.m===m&&(x.s===s||!x.s||!s)&&isGround(x.yarn)===isGround(yarn)})}
+/* 這張單要先補完哪些事。回傳 [{no,why}]；why: onmachine／slot／floor／nofloor */
+function blocks(S,type,no,f){var s=st(S,no),b=[];if(!no)return b;
+  if(type!=='r'&&s.loc==='m')b.push({no:no,why:'onmachine'});
+  if(type==='w'&&s.loc==='f'&&s.kg>0)b.push({no:no,why:'floor'});
+  if(type==='l'){var p=parseMach(f.machine);if(p)occupants(S,p.m,p.s,s.yarn||f.yarn,no).forEach(function(n){b.push({no:n,why:'slot'})})}
+  return b}
+/* 回傳 {rows} 或 {err:代碼,no} */
+function build(S,type,no,f,fix){no=norm(no);fix=fix||{};if(!no)return{err:'no'};
+  var s=st(S,no),rows=[],notes=[],e=null;
+  function add(k,n,o){var x=st(S,n);rows.push(Object.assign({k:k,no:n,yarn:x.yarn,kg:0,m:x.m,s:x.s,cnt:'',len:'',lot:'',scale:'',note:''},o))}
+  blocks(S,type,no,f).some(function(b){var x=st(S,b.no),a=fix[b.no]||{};
+    if(!a.v){e={err:'fix',no:b.no};return true}
+    if(a.v==='ok'){notes.push('待確認：系統顯示'+b.no+(x.loc==='m'?'還在'+x.m+x.s:'還有'+x.kg+'公斤'));return false}
+    if(b.why==='floor'){
+      if(a.v==='used'){var p=parseMach(a.mach);if(!p){e={err:'fixmach',no:b.no};return true}
+        add('l',b.no,{kg:-x.kg,m:p.m,s:p.s,cnt:x.cnt,note:'補登'});add('r',b.no,{m:p.m,s:p.s,note:'補登'})}
+      else add('r',b.no,{m:'',s:'',note:'補登：剩紗'+x.kg+'公斤清掉'});
+      return false}
+    if(a.v==='empty')add('r',b.no,{note:'補登'});
+    else{var k=num(a.kg);if(k===null||k<=0){e={err:'fixkg',no:b.no};return true}
+      if(x.kg>0&&k>x.kg){e={err:'fixmax',no:b.no,max:x.kg};return true}
+      add('r',b.no,{kg:k,scale:a.scale||'',note:type==='w'&&b.no===no?'補登：剩紗清掉後重新整經':'補登'})}
+    return false});
+  if(e)return e;
+  var note=notes.join('；'),k,p;
+  if(type==='w'){
+    if(!f.yarn)return{err:'yarn'};if(/^(PP ?)?0\.17$/i.test(f.yarn))return{err:'color'};
+    if(!(num(f.cnt)>0))return{err:'cnt'};k=num(f.kg);if(!(k>0))return{err:'kg'};
+    if(!(num(f.len)>0))return{err:'len'};if(!f.lot)return{err:'lot'};
+    add('w',no,{yarn:f.yarn,kg:k,m:'',s:'',cnt:f.cnt,len:f.len,lot:f.lot,note:note});return{rows:rows}}
+  if(type==='l'){
+    p=parseMach(f.machine);if(!p)return{err:'mach'};
+    var known=s.loc==='f'&&s.kg>0;
+    if(!f.yarn)return{err:'yarn'};if(/^(PP ?)?0\.17$/i.test(f.yarn))return{err:'color'};
+    k=num(f.kg);if(!(k>0))return{err:'kg'};
+    if(!known&&s.loc!=='m')notes.push('查無這次的整經紀錄');
+    if(known&&k!==s.kg)notes.push('重量改過，原本'+s.kg);
+    if(known&&f.yarn!==s.yarn)notes.push('紗種改過，原本'+s.yarn);
+    add('l',no,{yarn:f.yarn,kg:-k,m:p.m,s:p.s,cnt:f.cnt||s.cnt||'',note:notes.join('；')});return{rows:rows}}
+  /* 退料 */
+  var y=s.yarn||f.yarn,m=s.m,sd=s.s,max=s.kg;
+  if(s.loc!=='m'){p=parseMach(f.machine);if(!p)return{err:'mach'};m=p.m;sd=p.s;if(!y)return{err:'yarn'};
+    if(s.loc==='f'&&s.kg>0)add('l',no,{kg:-s.kg,m:m,s:sd,cnt:s.cnt,note:'補登'});else{note='查無上機紀錄';max=0}}
+  if(/^(PP ?)?0\.17$/i.test(y)){if(!f.yarn||/^(PP ?)?0\.17$/i.test(f.yarn))return{err:'color'};y=f.yarn}
+  k=0;if(f.rest!=='empty'){if(f.rest!=='left')return{err:'rest'};k=num(f.kg);if(!(k>0))return{err:'kg'};
+    if(max>0&&k>max)return{err:'max',max:max};if(num(f.scale)===null)return{err:'scale'}}
+  add('r',no,{yarn:y,kg:k,m:m,s:sd,scale:f.rest==='left'?f.scale:'',note:note});return{rows:rows}}
+function apply(S,rows,t){rows.forEach(function(r){var o=st(S,r.no);
+  S[r.no]={loc:r.k==='l'?'m':'f',kg:Math.abs(r.kg),yarn:r.yarn,m:r.k==='l'?r.m:'',s:r.k==='l'?r.s:'',t:t,cnt:r.cnt||o.cnt,lot:r.lot||o.lot}})}
+/*END*/
+</script>
+<script>
+var $=function(i){return document.getElementById(i)},lang='zh',L=function(z,v){return lang==='zh'?z:v};
+try{lang=localStorage.getItem('panhead_lang')==='vn'?'vn':'zh';localStorage.setItem('panhead_ver','new')}catch(e){}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+var S,f={},fix={},type='l',dept='',worker='',tab='form',direct=false,flt='all',q='',done=null;
+
+/* ===== 連線：跟舊版共用同一個待送佇列，哪一版開著都會補傳 ===== */
+var GAS_URL='https://script.google.com/macros/s/AKfycbx0EzObYrimkeAnZZn5gXAz0vKsG_1bkMkqudQnKdWqkFYZKp1f_BIDwkrfQe4iXzG3/exec';
+var QUEUE_KEY='panhead_submit_queue',LIST_KEY='panhead_dropdowns',STATE_KEY='panhead_states',saveState='',busy=false,stateAt=0,mine=[];
+function getJ(k,d){try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}}
+function setJ(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}
+function getQueue(){return getJ(QUEUE_KEY,[])}
+function dequeue(id){setJ(QUEUE_KEY,getQueue().filter(function(x){return x.id!==id}))}
+function newId(){return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)+Math.random().toString(36).slice(2,6)}
+function dayOf(ts){var d=new Date(ts),z=function(x){return('0'+x).slice(-2)};return d.getFullYear()+'/'+z(d.getMonth()+1)+'/'+z(d.getDate())}
+/* 系統狀態＋這支手機已送出但抓回來的資料還沒包含的單 */
+function fresh(){S=JSON.parse(JSON.stringify(SNAP.states));mine.forEach(function(x){apply(S,x.data.rows,dayOf(x.ts))})}
+function useLists(d){if(!d||!Array.isArray(d.yarn)||!d.yarn.length)return false;['warping','weaving','yarn'].forEach(function(k){
+  SNAP[k]=(d[k]||[]).map(function(v){return String(v).trim()}).filter(function(v,i,a){return v&&a.indexOf(v)===i})});return true}
+mine=getQueue().filter(function(x){return x.id&&x.data&&x.data.formType==='batch'});
+useLists(getJ(LIST_KEY,null));(function(){var c=getJ(STATE_KEY,null);if(c&&c.states){SNAP.states=c.states;stateAt=c.at}})();fresh();
+function getUrl(a){var c=new AbortController(),t=setTimeout(function(){c.abort()},30000);
+  return fetch(GAS_URL+'?action='+a,{signal:c.signal}).then(function(r){return r.json()}).finally(function(){clearTimeout(t)})}
+function typing(){var a=document.activeElement;return a&&a.tagName==='INPUT'}
+function status(){if(!$('pre'))return;var n=getQueue().length,d=new Date(stateAt),z=function(x){return('0'+x).slice(-2)};
+  $('pre').innerHTML=(stateAt?L('盤頭資料更新到 ','Dữ liệu trục cập nhật lúc ')+dayOf(stateAt).slice(5)+' '+z(d.getHours())+':'+z(d.getMinutes()):L('正在抓盤頭資料…','Đang tải dữ liệu trục…'))+
+    (n?'<br><b>⏳ '+n+L(' 筆待補傳，有網路會自動送',' phiếu chờ gửi, sẽ tự gửi khi có mạng')+'</b>':'')+'<br>'+L('進料記錄請按「回舊版」填。','Nhập liệu: bấm "Bản cũ".')}
+var loading=false;
+function load(){if(loading)return;loading=true;var asked=Date.now();
+  getUrl('dropdowns').then(function(d){if(useLists(d))setJ(LIST_KEY,d);lists()}).catch(function(){});
+  getUrl('states').then(function(d){if(!d||!d.ok||!d.states)return;
+    SNAP.states=d.states;stateAt=Date.now();setJ(STATE_KEY,{states:d.states,at:stateAt});
+    mine=mine.filter(function(x){return !x.sentAt||x.sentAt>asked});fresh();
+    if(tab==='find')found();else if(!done&&!typing())draw();else if(!done)dyn()}).catch(function(){}).then(function(){loading=false;status()})}
+function lists(){var w=$('wl'),y=$('yl'),o=function(a){return a.map(function(x){return '<option value="'+esc(x)+'">'}).join('')};
+  if(w)w.innerHTML=o(type==='w'?SNAP.warping:SNAP.weaving);if(y)y.innerHTML=o(SNAP.yarn)}
+var sending={};
+function sendItem(it){if(sending[it.id])return sending[it.id];
+  var c=new AbortController(),t=setTimeout(function(){c.abort()},30000);
+  return sending[it.id]=fetch(GAS_URL,{method:'POST',signal:c.signal,body:JSON.stringify(Object.assign({},it.data,{id:it.id,ageMs:Math.max(0,Date.now()-new Date(it.ts).getTime())}))})
+    .then(function(r){return r.json()}).then(function(r){return !!(r&&r.success===true)}).catch(function(){return false})
+    .then(function(ok){clearTimeout(t);delete sending[it.id];if(ok){dequeue(it.id);mine.forEach(function(x){if(x.id===it.id)x.sentAt=Date.now()})}status();return ok})}
+var flushing=false;
+function flush(){if(flushing||!navigator.onLine)return;var q=getQueue().filter(function(x){return x.id});if(!q.length)return;flushing=true;
+  q.reduce(function(p,it){return p.then(function(){return sendItem(it)})},Promise.resolve()).then(function(){flushing=false})}
+function submit(rows){
+  rows.forEach(function(r){['cnt','len','scale'].forEach(function(k){var n=num(r[k]);if(n!==null)r[k]=String(n)})}); // 逗號小數統一成點
+  var it={id:pendingId||newId(),ts:new Date().toISOString(),data:{formType:'batch',dept:dept,worker:worker.trim(),rows:rows}},q=getQueue();q.push(it);
+  var stored=setJ(QUEUE_KEY,q);busy=true;$('send').disabled=true;$('send').textContent=L('送出中...','Đang gửi...');
+  (navigator.onLine||!stored?sendItem(it):Promise.resolve(false)).then(function(ok){busy=false;$('send').disabled=false;
+    if(!ok&&!stored){pendingId=it.id;$('send').textContent=L('送出','Gửi');
+      $('err').textContent=L('送出失敗，手機也無法暫存。不要關閉頁面，再按一次送出','Gửi thất bại và không lưu tạm được. Đừng đóng trang, hãy bấm Gửi lại');return}
+    pendingId=null;if(ok)it.sentAt=Date.now();mine.push(it);fresh();saveState=ok?'saved':'wait';done=rows;draw();scrollTo(0,0);if(ok)flush()})}
+var pendingId=null;
+
+var cmp=function(a,b){return a.localeCompare(b,'en',{numeric:true})};
+function where(m,s){return L(m+' 號機'+(s==='P'?'右邊':s==='T'?'左邊':''),'máy '+m+(s==='P'?' bên phải':s==='T'?' bên trái':''))}
+function tname(k){return{w:L('整經','Sản xuất'),l:L('上機','Lãnh trục'),r:L('退料','Trả trục')}[k]}
+function btn(a,v,t,on,c){return '<button type="button" class="b '+(c||'')+(on?' on':'')+'" data-a="'+a+'" data-v="'+esc(v)+'">'+t+'</button>'}
+function inp(k,t,o){o=o||{};return '<div class="f"><label for="i-'+k+'">'+t+'</label><input id="i-'+k+'" data-i="'+k+'" autocomplete="off" value="'+esc(f[k])+'" placeholder="'+esc(o.ph)+'"'+(o.n?' inputmode="decimal"':'')+(o.list?' list="'+o.list+'"':'')+'></div>'}
+function dl(id,a){return '<datalist id="'+id+'">'+a.map(function(x){return '<option value="'+esc(x)+'">'}).join('')+'</datalist>'}
+var kg=function(n){return n+' kg'};
+function yarnIn(){return inp('yarn',L('紗種','Loại chỉ'),{list:'yl'})+'<div id="yh"></div>'}
+function yarnHint(){var h='',y=f.yarn||'';
+  if(/^(PP ?)?0\.17$/i.test(y))h='<div class="warn"><b>'+L('0.17 要選顏色','0.17 phải chọn màu')+'</b><div class="row" style="margin-top:8px">'+btn('yarn','PP 0.17-170',L('170 黑','170 đen'))+btn('yarn','PP 0.17-990',L('990 白','990 trắng'))+'</div></div>';
+  else if(y&&SNAP.yarn.indexOf(y)<0)h='<p class="hint">'+L('清單裡沒有這個紗種，還是可以送出。','Loại chỉ này không có trong danh sách, vẫn gửi được.')+'</p>';
+  if($('yh'))$('yh').innerHTML=h}
+function fixIn(no,k,t){return '<div class="f"><label>'+t+'<input data-x="'+k+'" data-no="'+esc(no)+'" autocomplete="off" '+(k==='mach'?'':'inputmode="decimal" ')+'value="'+esc((fix[no]||{})[k])+'"></label></div>'}
+function warns(){var no=norm(f.no);return blocks(S,type,no,f).map(function(b){var x=st(S,b.no),v=(fix[b.no]||{}).v,o=function(k,t){return btn('fix',b.no+'|'+k,t,v===k)},h='<div class="warn"><b>⚠️ ';
+  if(b.why==='floor')h+=L(b.no+' 號盤頭上還有紗','Trục '+b.no+' vẫn còn sợi')+'</b><p>'+esc(x.yarn)+L('，',', ')+kg(x.kg)+(x.t?'（'+x.t+'）':'')+L('。','. ')+L('這些紗去哪了？','Số sợi này đi đâu?')+'</p><div class="row">'+o('used',L('上機用完了，忘記登記','Đã dùng hết, quên ghi'))+o('clear',L('剩紗清掉了','Đã bỏ sợi thừa'));
+  else h+=(b.why==='slot'?L(where(x.m,x.s)+'還掛著 '+b.no+' 號盤頭','Trục '+b.no+' vẫn còn trên '+where(x.m,x.s)):L(b.no+' 號盤頭還沒退下來','Trục '+b.no+' chưa trả'))+'</b><p>'+esc(x.yarn)+L('，',', ')+x.t+' '+L('上到 ','lên ')+where(x.m,x.s)+L('，',', ')+kg(x.kg)+L('。','. ')+L('退下來時是空的，還是有剩？','Khi tháo xuống: rỗng hay còn sợi?')+'</p><div class="row">'+o('empty',L('已經空了','Đã rỗng'))+o('left',L('還有剩','Còn sợi'));
+  h+=o('ok',L('紀錄不對，照樣送出','Dữ liệu sai, vẫn gửi'))+'</div>';
+  if(v==='left')h+='<div class="two">'+fixIn(b.no,'kg',L('剩幾公斤','Còn lại (KG)'))+fixIn(b.no,'scale',L('刻度 cm','Độ khắc sâu cm'))+'</div>';
+  if(v==='used')h+=fixIn(b.no,'mach',L('那時上到哪一台（例：84P）','Đã lên máy nào (VD: 84P)'));
+  if(v==='ok')h+='<p class="hint">'+L('會標「待確認」，之後主管看得到。','Sẽ được đánh dấu "chờ xác nhận".')+'</p>';
+  return h+'</div>'}).join('')}
+function item(n,right){return '<button type="button" class="it'+(norm(f.no)===n?' on':'')+'" data-a="pick" data-v="'+esc(n)+'"><b>'+esc(n)+'</b><span>'+right+'</span></button>'}
+function info(){var no=norm(f.no),x=st(S,no);if(!no)return'';
+  if(type==='w'&&!blocks(S,type,no,f).length)return '<div class="info">'+(x.loc==='none'?L('沒有紀錄的盤頭，可以整經。','Chưa có dữ liệu, có thể sản xuất.'):L('空盤頭，可以整經。','Trục rỗng, có thể sản xuất.'))+'</div>';
+  if(type==='l'&&x.loc==='none'||type==='l'&&x.loc==='f'&&!x.kg)return '<div class="info">'+L('查不到 '+no+' 號的整經紀錄。可以送出，請自己填紗種和重量。','Không tìm thấy phiếu sản xuất của trục '+no+'. Vẫn gửi được, hãy tự điền loại chỉ và trọng lượng.')+'</div>';
+  if(type==='r'&&x.loc!=='m')return '<div class="info">'+L(no+' 號沒有上機紀錄，請填從哪一台退下來。','Trục '+no+' chưa có phiếu lãnh, hãy điền số máy.')+'</div>';
+  return''}
+function pickList(){
+  if(type==='l'){var t=norm(f.no),a=Object.keys(S).filter(function(n){return S[n].loc==='f'&&S[n].kg>0&&(!t||n.indexOf(t)>=0)}).sort(function(p,r){return S[r].t.localeCompare(S[p].t)||cmp(p,r)});
+    if(f.chosen)return'';
+    return '<p class="hint">'+L('地上有紗的盤頭：'+a.length+' 個，新的在前面','Trục còn sợi dưới đất: '+a.length)+'</p>'+(a.length?'<div class="list">'+a.slice(0,40).map(function(n){return item(n,esc(S[n].yarn)+'<br>'+kg(S[n].kg)+'・'+S[n].t)}).join('')+'</div>':'')}
+  if(type==='r'&&!direct){var p=parseMach(f.q);if(!p)return'<p class="hint">'+L('填機台號，會列出那台機上的盤頭。','Điền số máy để xem các trục trên máy.')+'</p>';
+    var m=Object.keys(S).filter(function(n){return S[n].loc==='m'&&S[n].m===p.m&&(!p.s||!S[n].s||S[n].s===p.s)}).sort(function(a,b){return S[a].s.localeCompare(S[b].s)});
+    return m.length?'<div class="list">'+m.map(function(n){return item(n,where(S[n].m,S[n].s)+'<br>'+esc(S[n].yarn)+'・'+kg(S[n].kg)+'・'+S[n].t)}).join('')+'</div>':'<div class="info">'+L('這台沒有盤頭紀錄，請按下面直接打盤頭號。','Máy này chưa có dữ liệu, hãy nhập số trục.')+'</div>'}
+  return''}
+function dyn(){if($('d-list'))$('d-list').innerHTML=pickList();if($('d-info'))$('d-info').innerHTML=info();if($('d-warn'))$('d-warn').innerHTML=warns();yarnHint();$('err').textContent=''}
+function body(){var no=norm(f.no),x=st(S,no),h='';
+  if(type==='w')h=inp('no',L('盤頭號碼','Mã số đầu suốt'),{ph:'EX: B273'})+'<div id="d-info"></div><div id="d-warn"></div>'+yarnIn()+'<div class="two">'+inp('cnt',L('整經條數','Số sợi'),{n:1})+inp('kg',L('重量 KG','Trọng lượng KG'),{n:1})+inp('len',L('長度 M','Chiều dài M'),{n:1})+inp('lot',L('批號','Số lot chỉ'))+'</div>';
+  if(type==='l'){h=inp('no',L('盤頭號碼（點選，或自己打）','Mã số đầu suốt (chọn hoặc nhập)'),{ph:'EX: B273'})+'<div id="d-list"></div>'+(f.chosen&&x.loc==='f'&&x.kg>0?'<div class="info">'+L('自動帶出，可以改：','Tự động điền, có thể sửa:')+'</div>':'')+'<div id="d-info"></div>';
+    if(f.chosen)h+=yarnIn()+'<div class="two">'+inp('cnt',L('整經條數','Số sợi'),{n:1})+inp('kg',L('重量 KG','Trọng lượng KG'),{n:1})+'</div>'+inp('machine',L('上到哪一台（左 T、右 P）','Lên máy nào (trái T, phải P)'),{ph:'EX: 84P'});
+    else h+='<div class="row" id="use" style="margin-top:10px">'+btn('use','',L('用我打的號碼','Dùng số đã nhập'),false,'s')+'</div>';
+    h+='<div id="d-warn"></div>'}
+  if(type==='r'){h=direct?inp('no',L('盤頭號碼','Mã số đầu suốt'),{ph:'EX: B273'})+'<div id="d-info"></div>'+inp('machine',L('從哪一台退下來（系統有紀錄就不用填）','Từ máy nào (bỏ qua nếu đã có dữ liệu)'),{ph:'EX: 84P'})+yarnIn():inp('q',L('機台號碼','Số máy'),{ph:'EX: 84'})+'<div id="d-list"></div>'+(/^(PP ?)?0\.17$/i.test(x.yarn)&&no?yarnIn():'');
+    h+='<div class="row" style="margin-top:10px">'+btn('direct','',direct?L('改用機台號找','Tìm theo số máy'):L('直接打盤頭號','Nhập số trục'),false,'s')+'</div>';
+    if(no||direct)h+='<div class="f"><span class="lb">'+L('退下來的時候','Khi tháo xuống')+'</span><div class="seg">'+btn('rest','empty',L('空盤頭','Trục rỗng'),f.rest==='empty')+btn('rest','left',L('還有剩','Còn sợi'),f.rest==='left')+'</div></div>'+(f.rest==='left'?'<div class="two">'+inp('kg',L('剩幾公斤','Còn lại (KG)'),{n:1})+inp('scale',L('刻度 cm','Độ khắc sâu cm'),{n:1})+'</div>':'')}
+  return h}
+function draw(){
+  document.documentElement.lang=lang==='zh'?'zh-TW':'vi';
+  $('h').textContent=L('盤頭生產紀錄・新版','Biểu đầu suốt・Bản mới');$('lang').textContent=L('Tiếng Việt','中文');$('old').textContent=L('回舊版','Bản cũ');$('send').textContent=L('送出','Gửi');
+  status();
+  $('tabs').innerHTML=btn('tab','form',L('填單','Điền phiếu'),tab==='form')+btn('tab','find',L('查盤頭在哪','Tìm trục'),tab==='find');
+  $('form').hidden=tab!=='form';$('find').hidden=tab!=='find';$('bar').hidden=tab!=='form'||!!done;
+  if(tab==='find'){$('find').innerHTML='<div class="card"><div class="f"><label for="i-find">'+L('打盤頭號，或機台號加 T／P（例：84P）','Số trục, hoặc số máy + T/P (VD: 84P)')+'</label><input id="i-find" data-i="find" autocomplete="off" value="'+esc(q)+'"></div><div id="fr"></div></div>';found();return}
+  if(done){$('form').innerHTML='<div class="card"><h2 style="color:#1e8e3e;font-size:20px">'+(saveState==='saved'?'✅ '+L('送出成功','Gửi thành công'):'⏳ '+L('已存在手機，有網路會自動補傳','Đã lưu trên điện thoại, sẽ tự gửi khi có mạng'))+'</h2><p class="hint">'+L('這次共 '+done.length+' 筆：','Tổng cộng '+done.length+' phiếu:')+'</p>'+done.map(function(r){return '<div class="w"><b>'+TYPE[r.k]+'</b>　'+esc(r.no)+'<br>'+esc(r.yarn)+'・'+kg(r.kg)+(r.m?'・'+where(r.m,r.s):'')+(r.note?'<br><span class="tag">'+esc(r.note)+'</span>':'')+'</div>'}).join('')+'<button class="b on" style="width:100%;margin-top:12px" data-a="again">'+L('再填一筆','Điền tiếp')+'</button></div>';return}
+  var who=type==='w'?SNAP.warping:SNAP.weaving;
+  $('form').innerHTML='<div class="card"><div class="seg">'+['w','l','r'].map(function(k){return btn('type',k,tname(k),type===k)}).join('')+'</div><div class="f"><span class="lb">'+L('課別','Xưởng')+'</span><div class="seg">'+btn('dept','織一',L('織一','Xưởng 1'),dept==='織一')+btn('dept','織二',L('織二','Xưởng 2'),dept==='織二')+'</div></div><div class="f"><label for="i-worker">'+L('生產人員','Nhân viên')+'</label><input id="i-worker" data-i="worker" list="wl" autocomplete="off" value="'+esc(worker)+'"></div>'+dl('wl',who)+dl('yl',SNAP.yarn)+'</div><div class="card">'+body()+'</div><div class="err" id="err" role="alert"></div>';
+  dyn()}
+function found(){var K=function(x){return x.loc==='m'?'m':x.kg>0?'y':'e'},N={all:L('全部','Tất cả'),m:L('機台上','Trên máy'),y:L('地上有紗','Còn sợi'),e:L('地上空的','Rỗng')},t=norm(q),p=/[TP]$/.test(t)?parseMach(t):null;
+  var a=Object.keys(S).filter(function(n){var x=S[n];return !t||n.indexOf(t)>=0||(p?x.m===p.m&&(x.s===p.s||!x.s):x.m===t)});
+  var r=a.filter(function(n){return flt==='all'||K(S[n])===flt}).sort(cmp);
+  $('fr').innerHTML='<div class="row" style="margin-top:12px">'+Object.keys(N).map(function(k){return btn('flt',k,N[k]+' '+a.filter(function(n){return k==='all'||K(S[n])===k}).length,flt===k,'s')}).join('')+'</div><div class="list" style="max-height:none">'+r.slice(0,80).map(function(n){var x=S[n],k=K(x);return '<div class="it"><b>'+esc(n)+'</b><span><i class="tag '+k+'" style="font-style:normal">'+(k==='m'?where(x.m,x.s):N[k])+'</i><br>'+(k==='e'?'':esc(x.yarn)+'・'+(k==='m'?L('上機時 ','lúc lên máy '):'')+kg(x.kg)+'・')+x.t+'</span></div>'}).join('')+'</div>'+(r.length>80?'<p class="hint">'+L('還有 '+(r.length-80)+' 個，請打號碼縮小範圍。','Còn '+(r.length-80)+' trục, hãy nhập số để lọc.')+'</p>':'')}
+function E(r){var n=r.no||'';return{dept:L('請選課別','Hãy chọn xưởng'),worker:L('請填生產人員','Hãy điền nhân viên'),no:L('請選盤頭，或打盤頭號','Hãy chọn hoặc nhập số trục'),fix:L('請先處理上面 '+n+' 號盤頭的提醒','Hãy xử lý cảnh báo của trục '+n),fixmach:L(n+' 號：請填那時上到哪一台，例如 84P','Trục '+n+': điền số máy, VD 84P'),fixkg:L(n+' 號：請填剩幾公斤，例如 6.5','Trục '+n+': điền số KG còn lại'),fixmax:L(n+' 號：剩餘不能比上機時的 '+r.max+' 公斤多','Trục '+n+': không được lớn hơn '+r.max+' KG'),yarn:L('請填紗種','Hãy điền loại chỉ'),color:L('0.17 要選 170 或 990','0.17 phải chọn 170 hoặc 990'),cnt:L('請填整經條數','Hãy điền số sợi'),kg:L('公斤數看不懂，請重填，例如 136.5','Hãy điền số KG, VD 136.5'),len:L('請填長度','Hãy điền chiều dài'),lot:L('請填批號','Hãy điền số lot'),mach:L('請填機台號，例如 84P','Hãy điền số máy, VD 84P'),rest:L('請選「空盤頭」或「還有剩」','Hãy chọn "Trục rỗng" hoặc "Còn sợi"'),scale:L('請填刻度','Hãy điền độ khắc'),max:L('剩餘不能比上機時的 '+r.max+' 公斤多','Không được lớn hơn '+r.max+' KG')}[r.err]}
+function choose(n){var x=st(S,n);f.no=n;f.chosen=true;if(type==='l'){f.yarn=x.yarn;f.kg=x.loc==='f'&&x.kg>0?String(x.kg):'';f.cnt=x.cnt}}
+function clear(){f={};fix={};done=null;direct=false}
+document.addEventListener('click',function(e){var b=e.target.closest('[data-a]');if(!b||busy)return;var a=b.dataset.a,v=b.dataset.v;
+  if(a==='lang'){lang=lang==='zh'?'vn':'zh';try{localStorage.setItem('panhead_lang',lang)}catch(x){}draw()}
+  else if(a==='old'){try{localStorage.setItem('panhead_ver','old')}catch(x){}location.href='./#old'}
+  else if(a==='tab'){tab=v;draw()}else if(a==='type'){if(type!==v){if((type==='w')!==(v==='w'))worker='';type=v;clear()}draw()}
+  else if(a==='dept'){dept=v;draw()}
+  else if(a==='pick'){choose(v);fix={};draw()}
+  else if(a==='use'){if(!norm(f.no)){$('err').textContent=E({err:'no'});return}choose(norm(f.no));draw()}
+  else if(a==='direct'){direct=!direct;f={};draw()}
+  else if(a==='rest'){f.rest=v;draw()}else if(a==='flt'){flt=v;found()}
+  else if(a==='yarn'){f.yarn=v;draw()}
+  else if(a==='fix'){var i=v.lastIndexOf('|'),n=v.slice(0,i);fix[n]=Object.assign({},fix[n],{v:v.slice(i+1)});dyn()}
+  else if(a==='again'){done=null;f={};fix={};draw();scrollTo(0,0);load()}
+  else if(a==='send'){var r=!dept?{err:'dept'}:!worker.trim()?{err:'worker'}:build(S,type,f.no,f,fix);
+    if(r.err){$('err').textContent=E(r);$('err').scrollIntoView({block:'center'});return}
+    submit(r.rows)}});
+document.addEventListener('input',function(e){var d=e.target.dataset;
+  if(d.x){fix[d.no]=Object.assign({},fix[d.no]);fix[d.no][d.x]=e.target.value;$('err').textContent='';return}
+  if(d.i==='worker'){worker=e.target.value;return}if(d.i==='find'){q=e.target.value;found();return}
+  if(!d.i)return;f[d.i]=e.target.value;
+  if(d.i==='no'&&type==='l'&&f.chosen){f={no:f.no};fix={};draw();var n=$('i-no');n.focus();n.setSelectionRange(n.value.length,n.value.length);return}
+  if(d.i==='q'&&f.no){f={q:f.q};draw();var m=$('i-q');m.focus();m.setSelectionRange(m.value.length,m.value.length);return}
+  dyn()});
+document.addEventListener('change',function(e){if(e.target.dataset.i==='yarn'){var y=e.target.value.trim(),k=ALIAS[y.toUpperCase()];f.yarn=k||y;if(k)e.target.value=k;dyn()}});
+draw();load();flush();
+window.addEventListener('online',function(){flush();load()});
+document.addEventListener('visibilitychange',function(){if(!document.hidden){flush();load()}});
+setInterval(function(){flush();status()},60000);
+</script></body></html>

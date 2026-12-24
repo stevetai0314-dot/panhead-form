@@ -3,6 +3,10 @@ function doGet(e) {
     return ContentService.createTextOutput(JSON.stringify(getDropdowns()))
       .setMimeType(ContentService.MimeType.JSON);
   }
+  if (e && e.parameter && e.parameter.action === 'states') {
+    return ContentService.createTextOutput(JSON.stringify(getStates()))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
   return ContentService.createTextOutput(JSON.stringify({ error: 'unknown action' }))
     .setMimeType(ContentService.MimeType.JSON);
 }
@@ -14,7 +18,8 @@ function doPost(e) {
     lock.waitLock(20000);
     var result;
     try {
-      result = fd.formType === 'intake' ? submitIntake(fd) : submitForm(fd);
+      result = fd.formType === 'intake' ? submitIntake(fd)
+        : fd.formType === 'batch' ? submitBatch(fd) : submitForm(fd);
       SpreadsheetApp.flush();
     } finally {
       lock.releaseLock();
@@ -156,4 +161,133 @@ function testSubmitForm() {
   };
   const result = submitForm(sample);
   Logger.log(JSON.stringify(result));
+}
+
+// ===== 新版表單（new.html）用 =====
+
+// 現場各種寫法 → 統一寫法（跟「紗號對照」分頁一致）；Excel 倉庫檔的分頁名稱也在這裡
+var YARN_ALIAS = {
+  '280D-NHS': '280D-HS', '280D.HYOSUNG': '280D-HS', '280D.NK': '280D-NK', '280D-80D': '280D/80D', '280D,170': '280D-OB',
+  '200D-270Z-NHS': '200D-270Z-HS', '200D-HS': '200D-270Z-HS', '200D-270 HYOSUNG': '200D-270Z-HS', '200D-270 SR': '200D-270Z-SR',
+  '200D-DST': '200D-350Z', '200D-350': '200D-350Z',
+  '300-990': '300D-990', '300D 990': '300D-990', '0.22': 'PA 0.22', '0.23': 'PA 0.22', '0.16': 'PA 0.16'
+};
+
+function unifyYarn(y) {
+  y = String(y == null ? '' : y).trim();
+  return YARN_ALIAS[y.toUpperCase()] || y;
+}
+
+function normBobbin(s) {
+  return String(s == null ? '' : s).toUpperCase().replace(/[-\s]/g, '');
+}
+
+function parseMachine(s) {
+  var m = /^\s*(\d{1,3})\s*[\/\-]?\s*([PT]?)\s*$/i.exec(String(s == null ? '' : s));
+  return m ? { m: String(+m[1]), s: m[2].toUpperCase() } : { m: '', s: '' };
+}
+
+// 用畫面上的文字判讀日期。回傳分鐘數（只拿來排先後）和 yyyy/mm/dd。
+// 舊資料的 dd-mm-yy 被試算表當成 yy-mm-dd，所以兩碼開頭的照 日-月-年 讀。
+function parseStamp(text) {
+  var s = String(text == null ? '' : text).trim(), y, mo, d, h = 0, mi = 0, sec = 0;
+  var a = /^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4}|\d{2})$/.exec(s);
+  if (a) { y = +a[3] < 100 ? 2000 + (+a[3]) : +a[3]; mo = +a[2]; d = +a[1]; }
+  else {
+    a = /^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})(?:\s+(上午|下午)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(s);
+    if (!a) return null;
+    y = +a[1]; mo = +a[2]; d = +a[3];
+    if (a[5]) {
+      h = +a[5]; mi = +a[6]; sec = +(a[7] || 0);
+      if (a[4] === '下午' && h < 12) h += 12;
+      if (a[4] === '上午' && h === 12) h = 0;
+    }
+  }
+  function z(n) { return ('0' + n).slice(-2); }
+  return { min: Date.UTC(y, mo - 1, d, h, mi, sec) / 60000, day: y + '/' + z(mo) + '/' + z(d) };
+}
+
+// 每個盤頭現在在哪：loc m＝機台上、f＝地上；kg＝整經或上機重量，退料後是剩餘重量
+// dataRows／excelRows 都是不含標題的顯示文字
+function computeStates(dataRows, excelRows) {
+  var ev = [];
+  dataRows.forEach(function (r, i) {
+    var no = normBobbin(r[7]), t = parseStamp(r[0]), k = { '1': 'w', '2': 'l', '3': 'r' }[String(r[2]).charAt(0)];
+    if (!no || !t || !k) return;
+    var p = parseMachine(r[11]);
+    ev.push({ no: no, k: k, min: t.min, day: t.day, i: i, kg: Math.abs(parseDecimal(r[8])), yarn: unifyYarn(r[5]),
+      m: p.m, s: p.s, cnt: String(r[6] || ''), lot: String(r[10] || '') });
+  });
+  excelRows.forEach(function (r, i) {
+    var no = normBobbin(r[0]), t = parseStamp(r[2]);
+    if (!no || !t || r[11] !== '是') return;
+    var p = parseMachine(r[1]);
+    // Excel 只有日期，當作那天晚上
+    ev.push({ no: no, k: 'l', min: t.min + 1368, day: t.day, i: i - 100000, kg: Math.abs(parseDecimal(r[5])), yarn: unifyYarn(r[10]),
+      m: p.m, s: p.s, cnt: String(r[4] || ''), lot: '' });
+  });
+  ev.sort(function (a, b) { return a.min - b.min || a.i - b.i; });
+  var S = {}, last = {};
+  ev.forEach(function (e) {
+    var o = S[e.no], p = last[e.no];
+    // 先上機、一小時內才補登整經（重量一樣）→ 還在機台上，只補條數和批號
+    if (e.k === 'w' && o && o.loc === 'm' && p.k === 'l' && e.min - p.min <= 60 && Math.abs(e.kg - o.kg) < 1.5) {
+      o.cnt = o.cnt || e.cnt; o.lot = e.lot || o.lot;
+      return;
+    }
+    var fresh = e.k === 'w' || !o;
+    // 上機重量跟最近一次整經對不上，批號就不沿用
+    var same = !fresh && (e.k === 'r' || Math.abs(e.kg - o.kg) < 1.5);
+    S[e.no] = { loc: e.k === 'l' ? 'm' : 'f', kg: e.kg, yarn: e.yarn || (o ? o.yarn : ''), m: e.k === 'l' ? e.m : '', s: e.k === 'l' ? e.s : '',
+      t: e.day, cnt: e.cnt || (same ? o.cnt : ''), lot: e.lot || (same ? o.lot : '') };
+    last[e.no] = e;
+  });
+  return S;
+}
+
+function readRows(name, cols) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  return sheet.getRange(2, 1, sheet.getLastRow() - 1, cols).getDisplayValues();
+}
+
+function getStates() {
+  return { ok: true, states: computeStates(readRows('Data', 14), readRows('上機紀錄_Excel補', 12)) };
+}
+
+// 新版一次送出可能有好幾筆（補登退料＋這一筆）。
+// 每一筆有自己的編號，寫到一半斷掉再重送，只會補還沒寫的。
+function submitBatch(fd) {
+  var rows = fd.rows;
+  if (!fd.id || !Array.isArray(rows) || !rows.length || rows.length > 20) return { success: false, error: 'bad rows' };
+  var DOC = { w: '1.整經盤頭生產', l: '2.盤頭領料上機', r: '3.機上盤頭退料' };
+  if (!rows.every(function (r) { return DOC[r.k] && r.no; })) return { success: false, error: 'bad row' };
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Data');
+  ensureHeader(sheet, 14, '送出編號');
+  ensureHeader(sheet, 15, '備註');
+  var end = filledAt(fd).getTime(), written = 0;
+  rows.forEach(function (r, i) {
+    var id = fd.id + '-' + (i + 1);
+    if (alreadySaved(sheet, 14, id)) return;
+    var kg = Math.abs(parseDecimal(r.kg));
+    sheet.appendRow([
+      new Date(end - (rows.length - 1 - i) * 1000), // 差一秒，先後才分得出來
+      fd.dept,
+      DOC[r.k],
+      r.k === 'l' ? '出庫' : '入庫',
+      fd.worker,
+      r.yarn,
+      r.cnt || '',
+      r.no,
+      r.k === 'l' ? -kg : kg,
+      r.len || '',
+      r.lot || '',
+      r.m ? r.m + (r.s ? '/' + r.s : '') : '',
+      r.scale || '',
+      id,
+      r.note || ''
+    ]);
+    written++;
+  });
+  return written ? { success: true } : { success: true, duplicate: true };
 }
