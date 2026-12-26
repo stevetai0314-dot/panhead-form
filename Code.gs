@@ -77,11 +77,43 @@ function getDropdowns() {
   const lastRow = config.getLastRow();
   if (lastRow < 2) return { warping: [], weaving: [], yarn: [] };
   const data = config.getRange(2, 1, lastRow - 1, 3).getValues();
+  const list = readYarnList();
   return {
     warping: data.map(function(r) { return r[0]; }).filter(Boolean),
     weaving: data.map(function(r) { return r[1]; }).filter(Boolean),
-    yarn:    data.map(function(r) { return r[2]; }).filter(Boolean)
+    // 紗種以「紗號對照」分頁為準；那一頁讀不到才用 Config 的 C 欄
+    yarn:    list.options.length ? list.options : data.map(function(r) { return r[2]; }).filter(Boolean)
   };
+}
+
+// ===== 紗清單（「紗號對照」分頁）=====
+// 清單只是原則，不擋人。清單外的紗照樣寫進 Data，只在備註欄記「清單外紗種」。
+
+// rows：不含標題的顯示文字，A 現場寫法、B 統一寫法、H 用途、J 清單狀態
+function yarnList(rows) {
+  var out = { options: [], listed: {}, alias: {} };
+  rows.forEach(function (r) {
+    var raw = String(r[0] || '').trim(), name = String(r[1] || '').trim() || raw, status = String(r[9] || '').trim();
+    if (!raw || !status) return;
+    out.alias[raw.toUpperCase()] = name;
+    if (status !== '清單內') return;
+    out.listed[name.toUpperCase()] = true;
+    if (/底紗|單紗/.test(String(r[7] || '')) && out.options.indexOf(name) < 0) out.options.push(name);
+  });
+  return out;
+}
+
+function readYarnList() {
+  try { return yarnList(readRows('紗號對照', 10)); }
+  catch (e) { return yarnList([]); } // 清單讀不到不能影響填單
+}
+
+// 清單外 → 備註加一句；清單讀不到就不標
+function yarnNote(list, yarn, note) {
+  var y = unifyYarn(yarn), name = list.alias[y.toUpperCase()] || y;
+  note = note || '';
+  if (!y || !Object.keys(list.listed).length || list.listed[name.toUpperCase()]) return note;
+  return (note ? note + '；' : '') + '清單外紗種';
 }
 
 function testGetDropdowns() {
@@ -96,6 +128,7 @@ function submitForm(fd) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName('Data');
   ensureHeader(sheet, 14, '送出編號');
+  ensureHeader(sheet, 15, '備註');
   if (alreadySaved(sheet, 14, fd.id)) return { success: true, duplicate: true };
   const inOut = fd.docType === '2.盤頭領料上機' ? '出庫' : '入庫';
   const weight = fd.docType === '2.盤頭領料上機'
@@ -115,7 +148,8 @@ function submitForm(fd) {
     fd.lot      || '',
     fd.machine  || '',
     fd.scale    || '',
-    fd.id       || ''
+    fd.id       || '',
+    yarnNote(readYarnList(), fd.yarn, '')
   ]);
   return { success: true };
 }
@@ -265,7 +299,7 @@ function submitBatch(fd) {
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Data');
   ensureHeader(sheet, 14, '送出編號');
   ensureHeader(sheet, 15, '備註');
-  var end = filledAt(fd).getTime(), written = 0;
+  var end = filledAt(fd).getTime(), written = 0, list = readYarnList();
   rows.forEach(function (r, i) {
     var id = fd.id + '-' + (i + 1);
     if (alreadySaved(sheet, 14, id)) return;
@@ -285,7 +319,7 @@ function submitBatch(fd) {
       r.m ? r.m + (r.s ? '/' + r.s : '') : '',
       r.scale || '',
       id,
-      r.note || ''
+      yarnNote(list, r.yarn, r.note)
     ]);
     written++;
   });
